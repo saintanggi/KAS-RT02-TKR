@@ -843,9 +843,10 @@
                 <div>
                     <label class="block text-[10px] font-bold text-slate-500 mb-1">1. Pilih Jenis Laporan PDF</label>
                     <select id="pdf-jenis-laporan" onchange="gantiJenisLaporanPdf(this.value)" class="w-full border p-2.5 rounded-xl outline-none font-bold text-slate-700 bg-slate-50 cursor-pointer">
-                        <option value="PENGELUARAN">🔴 Laporan Khusus Pengeluaran Kas Saja</option>
-                        <option value="PEMASUKAN">🟢 Laporan Khusus Pemasukan Kas Saja</option>
-                        <option value="TRANSAKSI">📂 Laporan Seluruh Riwayat Kas (Masuk & Keluar)</option>
+                        <option value="BULANAN" selected>📑 Laporan Kas Bulanan Resmi (Pemasukan & Pengeluaran Per Bulan)</option>
+                        <option value="PENGELUARAN">🔴 Laporan Khusus Pengeluaran Kas Saja (Rentang Tanggal)</option>
+                        <option value="PEMASUKAN">🟢 Laporan Khusus Pemasukan Kas Saja (Rentang Tanggal)</option>
+                        <option value="TRANSAKSI">📂 Laporan Seluruh Riwayat Kas (Rentang Tanggal)</option>
                         <option value="LUNAS">✅ Laporan Rekap Warga Sudah Lunas (Per Bulan)</option>
                         <option value="BELUM">❌ Laporan Rekap Warga Belum Bayar / Tunggakan</option>
                     </select>
@@ -873,7 +874,7 @@
                 <!-- Opsi Filter untuk Laporan Lunas / Belum Bayar -->
                 <div id="container-filter-tagihan" class="space-y-2.5 pt-1 border-t hidden">
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Pilih Periode Bulan Tagihan</label>
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Pilih Periode Bulan Laporan</label>
                         <select id="pdf-periode-bulan" class="w-full border p-2.5 rounded-xl outline-none font-semibold">
                             <option value="Januari 2026">Januari 2026</option>
                             <option value="Februari 2026">Februari 2026</option>
@@ -4619,7 +4620,10 @@
             const jenisLaporan = document.getElementById('pdf-jenis-laporan').value;
             const pilihanJenisKas = document.getElementById('pdf-jeniskas').value;
 
-            if (jenisLaporan === 'PENGELUARAN') {
+            if (jenisLaporan === 'BULANAN') {
+                const periodeBulan = document.getElementById('pdf-periode-bulan').value;
+                downloadPdfBulanan(periodeBulan, pilihanJenisKas);
+            } else if (jenisLaporan === 'PENGELUARAN') {
                 const tglMulai = document.getElementById('pdf-tgl-mulai').value;
                 const tglSelesai = document.getElementById('pdf-tgl-selesai').value;
                 if (!tglMulai || !tglSelesai) return alert("Mohon tentukan rentang tanggal laporan!");
@@ -4638,6 +4642,281 @@
                 const periodeBulan = document.getElementById('pdf-periode-bulan').value;
                 downloadPdfStatusWarga(jenisLaporan, periodeBulan, pilihanJenisKas);
             }
+        }
+
+        // ================= DOWNLOAD LAPORAN KAS BULANAN RESMI (PEMASUKAN & PENGELUARAN) =================
+        function downloadPdfBulanan(periodeBulan, pilihanJenisKas) {
+            if (!periodeBulan) return alert("Pilih periode bulan laporan terlebih dahulu!");
+
+            // 1. Ambil transaksi pada periode bulan ini
+            const filteredTrx = dataTransaksi.filter(t => {
+                if (!t) return false;
+                if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) return false;
+
+                const matchKas = (pilihanJenisKas === "SEMUA" || (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(pilihanJenisKas).trim().toLowerCase()));
+                if (!matchKas) return false;
+
+                const perTrx = getPeriodeFromTransaksi(t);
+                return perTrx && String(perTrx).trim().toLowerCase() === String(periodeBulan).trim().toLowerCase();
+            });
+
+            // Pisahkan Pemasukan & Pengeluaran
+            const pengeluaranList = filteredTrx.filter(t => t.tipe === "KELUAR");
+            pengeluaranList.sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")));
+
+            let totalKeluar = 0;
+            pengeluaranList.forEach(t => { totalKeluar += Number(t.nominal) || 0; });
+
+            // 2. Data Tagihan untuk periode bulan ini (Menghitung Total Iuran & Jumlah Warga yang Bayar)
+            const tagihanPeriode = dataTagihan.filter(t => {
+                if (!t || !t.nama || t.nama === "undefined" || !t.blok || t.blok === "undefined") return false;
+                t.periode = bersihkanFormatPeriode(t.periode);
+                let wargaM = dataWarga.find(w => String(w.id) === String(t.wargaId) || (w.nama === t.nama && w.blok === t.blok));
+                if (wargaM && (wargaM.status === "Pengurus (Gratis)" || wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah")) return false;
+                if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) return false;
+
+                const matchKas = (pilihanJenisKas === "SEMUA" || (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(pilihanJenisKas).trim().toLowerCase()));
+                const matchPeriode = t.periode && (String(t.periode).trim().toLowerCase() === String(periodeBulan).trim().toLowerCase());
+                return matchKas && matchPeriode;
+            });
+
+            let totalWargaWajib = tagihanPeriode.length;
+            let countLunas = 0, countCicil = 0, countBelum = 0;
+            let totalNominalIuranMasuk = 0;
+
+            tagihanPeriode.forEach(t => {
+                let totalNom = Number(t.nominal) || 0;
+                let terbayar = Number(t.terbayar);
+                if (isNaN(terbayar) || t.terbayar === undefined) terbayar = (t.status === "LUNAS") ? totalNom : 0;
+                let isCicil = (t.status === "SEBAGIAN") || (terbayar > 0 && terbayar < totalNom);
+
+                totalNominalIuranMasuk += terbayar;
+                if (t.status === "LUNAS") countLunas++;
+                else if (isCicil) countCicil++;
+                else countBelum++;
+            });
+
+            // Pemasukan non-iuran jika ada
+            let totalPemasukanLain = 0;
+            const pemasukanLainList = filteredTrx.filter(t => t.tipe === "MASUK" && (!t.tagihanId || t.tagihanId === "-") && t.kategori !== "Iuran Warga");
+            pemasukanLainList.forEach(t => { totalPemasukanLain += Number(t.nominal) || 0; });
+
+            let totalMasuk = totalNominalIuranMasuk + totalPemasukanLain;
+            let sisaSaldoBulan = totalMasuk - totalKeluar;
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            // ================= 1. KOP SURAT LAPORAN RESMI =================
+            doc.setFillColor(15, 23, 42); // slate-900
+            doc.rect(14, 10, 182, 22, "F");
+
+            doc.setTextColor(255, 255, 255);
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(11);
+            doc.text("LAPORAN KAS BULANAN RT 002 / RW 007", 105, 17, { align: "center" });
+            doc.setFontSize(8.5);
+            doc.setFont("helvetica", "normal");
+            doc.text("TAMAN KERTAMUKTI RESIDENCE - KEC. CIBITUNG, BEKASI", 105, 22, { align: "center" });
+            doc.setFontSize(8);
+            doc.setTextColor(203, 213, 225); // slate-300
+            doc.text(`Periode Bulan: ${periodeBulan}  |  Buku Kas: ${pilihanJenisKas === 'SEMUA' ? 'Semua Kas RT' : pilihanJenisKas}`, 105, 27, { align: "center" });
+
+            let y = 38;
+
+            // Info Metadata
+            doc.setTextColor(50, 50, 50);
+            doc.setFontSize(8);
+            doc.setFont("helvetica", "normal");
+            doc.text(`Tanggal Cetak Laporan: ${new Date().toLocaleDateString('id-ID', {day:'numeric', month:'long', year:'numeric'})}`, 14, y);
+            doc.text(`Status Dokumen: Resmi Terverifikasi Sistem Kas RT`, 196, y, { align: "right" });
+            y += 4;
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.5);
+            doc.line(14, y, 196, y);
+            y += 7;
+
+            // ================= 2. BAGIAN I: PEMASUKAN KAS (RINGKASAN SESUAI PERMINTAAN USER) =================
+            doc.setFillColor(240, 253, 244); // emerald-50
+            doc.setDrawColor(34, 197, 94); // emerald-500
+            doc.setLineWidth(0.5);
+            doc.roundedRect(14, y, 182, 36, 2, 2, "FD");
+
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(10);
+            doc.setTextColor(21, 128, 61); // emerald-700
+            doc.text("BAGIAN I: REKAPITULASI PEMASUKAN IURAN WARGA", 18, y + 6);
+
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8.5);
+            doc.setTextColor(30, 41, 59);
+
+            let yPem = y + 13;
+            doc.text("• Jumlah Warga Wajib Iuran", 20, yPem);
+            doc.setFont("helvetica", "bold");
+            doc.text(`: ${totalWargaWajib} Warga / Rumah`, 85, yPem);
+            doc.setFont("helvetica", "normal");
+            yPem += 5.5;
+
+            doc.text("• Warga yang Sudah Membayar", 20, yPem);
+            doc.setFont("helvetica", "bold");
+            doc.text(`: ${countLunas + countCicil} Warga  (${countLunas} Lunas, ${countCicil} Cicil / Sebagian, ${countBelum} Belum)`, 85, yPem);
+            doc.setFont("helvetica", "normal");
+            yPem += 5.5;
+
+            if (totalPemasukanLain > 0) {
+                doc.text("• Pemasukan Lain-Lain / Subsidi", 20, yPem);
+                doc.setFont("helvetica", "bold");
+                doc.text(`: Rp ${totalPemasukanLain.toLocaleString('id-ID')}`, 85, yPem);
+                doc.setFont("helvetica", "normal");
+                yPem += 5.5;
+            }
+
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9.5);
+            doc.setTextColor(21, 128, 61);
+            doc.text(`TOTAL PEMASUKAN BULAN ${periodeBulan.toUpperCase()}`, 20, yPem + 1);
+            doc.text(`: Rp ${totalMasuk.toLocaleString('id-ID')}`, 192, yPem + 1, { align: "right" });
+
+            y += 42;
+
+            // ================= 3. BAGIAN II: RINCIAN PENGELUARAN (RINCIAN LENGKAP SESUAI PERMINTAAN USER) =================
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(10);
+            doc.setTextColor(185, 28, 28); // red-700
+            doc.text("BAGIAN II: RINCIAN PENGELUARAN KAS LINGKUNGAN", 14, y);
+            y += 4;
+
+            // Header Tabel Pengeluaran
+            doc.setFillColor(254, 242, 242); // red-50
+            doc.rect(14, y, 182, 7.5, "F");
+            doc.setDrawColor(252, 165, 165);
+            doc.rect(14, y, 182, 7.5, "S");
+
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(8);
+            doc.setTextColor(153, 27, 27);
+            doc.text("No", 17, y + 5);
+            doc.text("Tanggal", 26, y + 5);
+            doc.text("Rincian Keterangan Pengeluaran", 52, y + 5);
+            doc.text("Kategori", 135, y + 5);
+            doc.text("Nominal (Rp)", 193, y + 5, { align: "right" });
+            y += 7.5;
+
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8);
+            doc.setTextColor(30, 41, 59);
+
+            if (pengeluaranList.length === 0) {
+                doc.setFillColor(255, 255, 255);
+                doc.rect(14, y, 182, 8, "F");
+                doc.text("Tidak ada transaksi pengeluaran kas yang tercatat pada periode bulan ini.", 18, y + 5);
+                y += 8;
+            } else {
+                pengeluaranList.forEach((tr, idx) => {
+                    if (y > 265) {
+                        doc.addPage();
+                        y = 15;
+                        // Header tabel di halaman baru
+                        doc.setFillColor(254, 242, 242);
+                        doc.rect(14, y, 182, 7.5, "F");
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(8);
+                        doc.setTextColor(153, 27, 27);
+                        doc.text("No", 17, y + 5);
+                        doc.text("Tanggal", 26, y + 5);
+                        doc.text("Rincian Keterangan Pengeluaran", 52, y + 5);
+                        doc.text("Kategori", 135, y + 5);
+                        doc.text("Nominal (Rp)", 193, y + 5, { align: "right" });
+                        y += 7.5;
+                        doc.setFont("helvetica", "normal");
+                        doc.setFontSize(8);
+                        doc.setTextColor(30, 41, 59);
+                    }
+
+                    let bgRow = idx % 2 === 0 ? 255 : 249;
+                    doc.setFillColor(bgRow, bgRow, bgRow);
+                    doc.rect(14, y, 182, 6.5, "F");
+
+                    let tglStr = tr.tanggal ? String(tr.tanggal).substring(0, 10) : "-";
+                    let ketStr = String(tr.keterangan || "-").substring(0, 48);
+                    let katStr = String(tr.kategori || tr.jenisKas || "-").substring(0, 20);
+                    let nomStr = Number(tr.nominal || 0).toLocaleString('id-ID');
+
+                    doc.text(`${idx + 1}`, 17, y + 4.5);
+                    doc.text(tglStr, 26, y + 4.5);
+                    doc.text(ketStr, 52, y + 4.5);
+                    doc.text(katStr, 135, y + 4.5);
+                    doc.text(`Rp ${nomStr}`, 193, y + 4.5, { align: "right" });
+                    y += 6.5;
+                });
+            }
+
+            // Baris Total Pengeluaran
+            doc.setFillColor(254, 226, 226); // red-100
+            doc.rect(14, y, 182, 7.5, "F");
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(8.5);
+            doc.setTextColor(153, 27, 27);
+            doc.text(`TOTAL PENGELUARAN BULAN ${periodeBulan.toUpperCase()}`, 52, y + 5);
+            doc.text(`Rp ${totalKeluar.toLocaleString('id-ID')}`, 193, y + 5, { align: "right" });
+            y += 12;
+
+            // ================= 4. BAGIAN III: REKAPITULASI AKHIR SALDO =================
+            if (y > 240) {
+                doc.addPage();
+                y = 15;
+            }
+
+            doc.setFillColor(248, 250, 252); // slate-50
+            doc.setDrawColor(203, 213, 225);
+            doc.roundedRect(14, y, 182, 22, 2, 2, "FD");
+
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9);
+            doc.setTextColor(30, 41, 59);
+            doc.text("REKAPITULASI SALDO KAS BULAN INI:", 18, y + 6);
+
+            doc.setFontSize(8.5);
+            doc.text(`Total Pemasukan : Rp ${totalMasuk.toLocaleString('id-ID')}`, 18, y + 12);
+            doc.text(`Total Pengeluaran: Rp ${totalKeluar.toLocaleString('id-ID')}`, 18, y + 17);
+
+            doc.setFontSize(10);
+            let warnaSaldo = sisaSaldoBulan >= 0 ? [21, 128, 61] : [185, 28, 28];
+            doc.setTextColor(warnaSaldo[0], warnaSaldo[1], warnaSaldo[2]);
+            doc.text(`SISA SALDO KAS BULAN INI:`, 110, y + 10);
+            doc.setFontSize(12);
+            doc.text(`Rp ${sisaSaldoBulan.toLocaleString('id-ID')}`, 110, y + 17);
+
+            y += 28;
+
+            // ================= 5. TANDA TANGAN PENGURUS RT =================
+            if (y > 245) {
+                doc.addPage();
+                y = 20;
+            }
+
+            doc.setTextColor(50, 50, 50);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8.5);
+            doc.text(`Bekasi, ${new Date().toLocaleDateString('id-ID', {day:'numeric', month:'long', year:'numeric'})}`, 155, y);
+            y += 5;
+
+            doc.text("Mengetahui,", 35, y);
+            doc.text("Dibuat Oleh,", 155, y);
+            y += 4;
+            doc.setFont("helvetica", "bold");
+            doc.text("Ketua RT 002 / RW 007", 35, y);
+            doc.text("Bendahara RT 002 / RW 007", 155, y);
+            y += 20;
+
+            doc.setFont("helvetica", "underline");
+            doc.text("(  Bpk. Ketua RT 002  )", 35, y);
+            doc.text("(  Bpk. Anggi / Pengurus  )", 155, y);
+
+            let cleanPeriode = String(periodeBulan).replace(/[^a-zA-Z0-9]/g, '_');
+            doc.save(`Laporan_Kas_Bulanan_RT02_${cleanPeriode}.pdf`);
+            tutupModalPdf();
         }
 
         // ================= DOWNLOAD LAPORAN KHUSUS PENGELUARAN =================
@@ -5519,5 +5798,5 @@
         </div>
     </div>
 
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a42a26540f6aea7a',t:'MTc5MDY3NjExOQ=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a43b0ce4fc6ef4e4',t:'MTc5MDg1MzMzNQ=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a42a26540f6aea7a',t:'MTc5MDY3NjExOQ=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
