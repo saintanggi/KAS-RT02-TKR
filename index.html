@@ -3529,9 +3529,9 @@
                 if (wargaM && (wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah" || (!String(t.jenisKas || '').toLowerCase().includes("portal") && wargaM.status === "Pengurus (Gratis)"))) return false;
                 if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) return false;
 
-                // Portal & Subsidi yang belum lunas selalu tampil di bulan apa pun (tidak terikat periode); iuran tetap ikut filter bulan
+                // Portal & Subsidi selalu tampil di bulan apa pun (tidak terikat periode, semua status); iuran tetap ikut filter bulan
                 const isPortalSubsidi = /portal|subsidi/i.test(String(t.jenisKas || ''));
-                const matchBulan = (bulanPilih === "SEMUA") || (isPortalSubsidi && t.status !== "LUNAS") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
+                const matchBulan = (bulanPilih === "SEMUA") || isPortalSubsidi || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
                 const matchKas = (isAdminLoggedIn && kasAktifFilter === "SEMUA") || 
                                  (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(kasAktifFilter).trim().toLowerCase());
                 if (!matchBulan || !matchKas) return false;
@@ -3575,9 +3575,9 @@
                     return false;
                 }
 
-                // Portal & Subsidi yang belum lunas selalu tampil di bulan apa pun (tidak terikat periode); iuran tetap ikut filter bulan
+                // Portal & Subsidi selalu tampil di bulan apa pun (tidak terikat periode, semua status); iuran tetap ikut filter bulan
                 const isPortalSubsidi = /portal|subsidi/i.test(String(t.jenisKas || ''));
-                const matchBulan = (bulanPilih === "SEMUA") || (isPortalSubsidi && t.status !== "LUNAS") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
+                const matchBulan = (bulanPilih === "SEMUA") || isPortalSubsidi || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
                 const matchKas = (isAdminLoggedIn && kasAktifFilter === "SEMUA") || 
                                  (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(kasAktifFilter).trim().toLowerCase());
                 if (!matchBulan || !matchKas) return false;
@@ -3748,8 +3748,8 @@
                     aksiTd = `<td class="py-2.5 px-3 text-center">${wargaBtn}</td>`;
                 }
 
-                // Label periode kecil untuk Portal/Subsidi belum lunas yang tampil di luar bulannya
-                const isPortalSubsidiRow = /portal|subsidi/i.test(String(t.jenisKas || '')) && t.status !== "LUNAS";
+                // Label periode kecil untuk Portal/Subsidi yang tampil di luar bulannya
+                const isPortalSubsidiRow = /portal|subsidi/i.test(String(t.jenisKas || ''));
                 const diLuarBulan = bulanPilih !== "SEMUA" && String(t.periode || '').trim().toLowerCase() !== String(bulanPilih).trim().toLowerCase();
                 const labelPeriode = (isPortalSubsidiRow && diLuarBulan) ? `<div class="text-[9px] font-semibold text-slate-500 mt-0.5">Periode: ${t.periode}</div>` : '';
 
