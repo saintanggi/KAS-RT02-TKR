@@ -694,7 +694,7 @@
                     </div>
                 </div>
 
-                <p class="text-[10px] text-amber-600 italic">*Warga berstatus Pengurus (Gratis), Rumah Kosong, atau Pindah otomatis dilewati dan tidak dibuatkan tagihan.</p>
+                <p class="text-[10px] text-amber-600 italic">*Warga berstatus Pengurus (Gratis), Rumah Kosong, atau Pindah otomatis dilewati dan tidak dibuatkan tagihan (kecuali Pengurus untuk Kas Portal).</p>
                 <button id="btn-submit-generate" onclick="prosesGenerateTagihanCustom()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold p-2.5 rounded-xl shadow transition cursor-pointer">⚡ Buat Tagihan Sekarang (Auto-Replace)</button>
             </div>
         </div>
@@ -1861,7 +1861,8 @@
             const infoEl = document.getElementById('info-rekap-warga-tahunan');
             if (!warga || !gridEl) return;
 
-            let isGratis = warga.status === "Pengurus (Gratis)" || warga.status === "Rumah Kosong" || warga.status === "Pindah";
+            // Portal: pengurus tetap dihitung (tidak ada yang gratis untuk Portal)
+            let isGratis = warga.status === "Rumah Kosong" || warga.status === "Pindah" || (!String(kName || '').toLowerCase().includes("portal") && warga.status === "Pengurus (Gratis)");
             let nominalPerBulan = Number(warga.nominal) || 55000;
             let totalLunas = 0;
             let totalBelum = 0;
@@ -2655,7 +2656,8 @@
             const elSkip = document.getElementById('gen-info-skip');
             if (elTotal) {
                 const totalW = dataWarga.length;
-                const skipW = dataWarga.filter(w => w.status === "Pengurus (Gratis)" || w.status === "Rumah Kosong" || w.status === "Pindah" || ((w.status==="Tetap"||w.status==="Kontrak") && (!w.nominal || Number(w.nominal)===0))).length;
+                const isPortalGenModal = selectGenKas && String(selectGenKas.value || '').toLowerCase().includes("portal");
+                const skipW = dataWarga.filter(w => w.status === "Rumah Kosong" || w.status === "Pindah" || (!isPortalGenModal && w.status === "Pengurus (Gratis)") || ((w.status==="Tetap"||w.status==="Kontrak") && (!w.nominal || Number(w.nominal)===0))).length;
                 const wajibW = totalW - skipW;
                 elTotal.innerText = `${totalW} Warga`;
                 if (elWajib) elWajib.innerText = `✅ Wajib Tagihan: ${wajibW} Warga`;
@@ -3392,7 +3394,8 @@
 
             dataWarga.forEach(w => {
                 if(!w || !w.id || !w.nama || w.nama==="undefined" || !w.blok || w.blok==="undefined") { countSkipped++; return; }
-                if (w.status === "Pengurus (Gratis)" || w.status === "Rumah Kosong" || w.status === "Pindah") { countSkipped++; return; }
+                // Portal: pengurus tetap dibuatkan tagihan (tidak ada yang gratis untuk Portal)
+                if (w.status === "Rumah Kosong" || w.status === "Pindah" || (!String(jenisKasPilihan || '').toLowerCase().includes("portal") && w.status === "Pengurus (Gratis)")) { countSkipped++; return; }
                 if ((w.status==="Tetap"||w.status==="Kontrak") && (!w.nominal || Number(w.nominal)===0)) { countSkipped++; return; }
 
                 let cleanPeriode = String(periodePilihan).replace(/\s+/g, '');
@@ -3523,10 +3526,12 @@
                 if(!t || !t.nama || t.nama==="undefined" || !t.blok || t.blok==="undefined") return false;
                 t.periode = bersihkanFormatPeriode(t.periode);
                 let wargaM = dataWarga.find(w => String(w.id) === String(t.wargaId) || (w.nama === t.nama && w.blok === t.blok));
-                if (wargaM && (wargaM.status === "Pengurus (Gratis)" || wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah")) return false;
+                if (wargaM && (wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah" || (!String(t.jenisKas || '').toLowerCase().includes("portal") && wargaM.status === "Pengurus (Gratis)"))) return false;
                 if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) return false;
 
-                const matchBulan = (bulanPilih === "SEMUA") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
+                // Portal & Subsidi yang belum lunas selalu tampil di bulan apa pun (tidak terikat periode); iuran tetap ikut filter bulan
+                const isPortalSubsidi = /portal|subsidi/i.test(String(t.jenisKas || ''));
+                const matchBulan = (bulanPilih === "SEMUA") || (isPortalSubsidi && t.status !== "LUNAS") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
                 const matchKas = (isAdminLoggedIn && kasAktifFilter === "SEMUA") || 
                                  (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(kasAktifFilter).trim().toLowerCase());
                 if (!matchBulan || !matchKas) return false;
@@ -3563,14 +3568,16 @@
                 if(!t.nama || t.nama==="undefined" || !t.blok || t.blok==="undefined") return false;
                 t.periode = bersihkanFormatPeriode(t.periode);
                 let wargaM = dataWarga.find(w => String(w.id) === String(t.wargaId) || (w.nama === t.nama && w.blok === t.blok));
-                if (wargaM && (wargaM.status === "Pengurus (Gratis)" || wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah")) return false;
+                if (wargaM && (wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah" || (!String(t.jenisKas || '').toLowerCase().includes("portal") && wargaM.status === "Pengurus (Gratis)"))) return false;
 
                 // Mode Warga: Sembunyikan tagihan kas subsidi
                 if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) {
                     return false;
                 }
 
-                const matchBulan = (bulanPilih === "SEMUA") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
+                // Portal & Subsidi yang belum lunas selalu tampil di bulan apa pun (tidak terikat periode); iuran tetap ikut filter bulan
+                const isPortalSubsidi = /portal|subsidi/i.test(String(t.jenisKas || ''));
+                const matchBulan = (bulanPilih === "SEMUA") || (isPortalSubsidi && t.status !== "LUNAS") || (t.periode && (String(t.periode).trim().toLowerCase() === String(bulanPilih).trim().toLowerCase()));
                 const matchKas = (isAdminLoggedIn && kasAktifFilter === "SEMUA") || 
                                  (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(kasAktifFilter).trim().toLowerCase());
                 if (!matchBulan || !matchKas) return false;
@@ -3741,10 +3748,15 @@
                     aksiTd = `<td class="py-2.5 px-3 text-center">${wargaBtn}</td>`;
                 }
 
+                // Label periode kecil untuk Portal/Subsidi belum lunas yang tampil di luar bulannya
+                const isPortalSubsidiRow = /portal|subsidi/i.test(String(t.jenisKas || '')) && t.status !== "LUNAS";
+                const diLuarBulan = bulanPilih !== "SEMUA" && String(t.periode || '').trim().toLowerCase() !== String(bulanPilih).trim().toLowerCase();
+                const labelPeriode = (isPortalSubsidiRow && diLuarBulan) ? `<div class="text-[9px] font-semibold text-slate-500 mt-0.5">Periode: ${t.periode}</div>` : '';
+
                 tbody.innerHTML += `
                     <tr class="hover:bg-white/70 border-b border-slate-200/50 transition">
                         <td class="py-2.5 px-3"><b class="text-slate-900 font-extrabold">${t.nama}</b><br><span class="text-[10px] text-slate-600 font-bold">Blok: ${t.blok}</span></td>
-                        <td class="py-2.5 px-3 font-bold text-slate-800">${t.jenisKas}</td>
+                        <td class="py-2.5 px-3 font-bold text-slate-800">${t.jenisKas}${labelPeriode}</td>
                         ${nominalTd}
                         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
                         ${aksiTd}
@@ -4672,7 +4684,8 @@
                 if (!t || !t.nama || t.nama === "undefined" || !t.blok || t.blok === "undefined") return false;
                 t.periode = bersihkanFormatPeriode(t.periode);
                 let wargaM = dataWarga.find(w => String(w.id) === String(t.wargaId) || (w.nama === t.nama && w.blok === t.blok));
-                if (wargaM && (wargaM.status === "Pengurus (Gratis)" || wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah")) return false;
+                // Portal: pengurus tetap dihitung (tidak ada yang gratis untuk Portal)
+                if (wargaM && (wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah" || (!String(t.jenisKas || '').toLowerCase().includes("portal") && wargaM.status === "Pengurus (Gratis)"))) return false;
                 if (!isAdminLoggedIn && String(t.jenisKas || '').toLowerCase().includes("subsidi")) return false;
 
                 const matchKas = (pilihanJenisKas === "SEMUA" || (t.jenisKas && String(t.jenisKas).trim().toLowerCase() === String(pilihanJenisKas).trim().toLowerCase()));
@@ -5228,7 +5241,8 @@
                 if(!t) return false;
                 t.periode = bersihkanFormatPeriode(t.periode);
                 let wargaM = dataWarga.find(w => String(w.id) === String(t.wargaId) || (w.nama === t.nama && w.blok === t.blok));
-                if (wargaM && (wargaM.status === "Pengurus (Gratis)" || wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah")) return false;
+                // Portal: pengurus tetap dihitung (tidak ada yang gratis untuk Portal)
+                if (wargaM && (wargaM.status === "Rumah Kosong" || wargaM.status === "Pindah" || (!String(t.jenisKas || '').toLowerCase().includes("portal") && wargaM.status === "Pengurus (Gratis)"))) return false;
 
                 const matchPeriode = t.periode && (String(t.periode).trim().toLowerCase() === String(periodeBulan).trim().toLowerCase());
                 const matchStatus = t.status && (String(t.status).trim().toUpperCase() === statusCari);
