@@ -680,6 +680,7 @@
                 <div>
                     <label class="block text-[10px] font-bold text-slate-500 mb-1">Nominal (Rp)</label>
                     <input type="number" id="gen-nominal" class="w-full border p-2.5 rounded-xl outline-none font-bold text-sm text-blue-600" value="55000">
+                    <p class="text-[10px] text-slate-400 mt-1">Untuk Kas Bulanan, nominal tiap warga mengikuti data warga (yang kosong pakai angka ini). Jenis kas lain semua pakai angka ini.</p>
                 </div>
 
                 <!-- Info Ringkasan 141 Warga -->
@@ -3357,6 +3358,9 @@
             const jenisKasPilihan = document.getElementById('gen-jeniskas').value;
             const periodePilihan = bersihkanFormatPeriode(document.getElementById('gen-periode').value);
             const nominalCustom = parseInt(document.getElementById('gen-nominal').value) || 55000;
+            // Kas Bulanan: nominal tiap warga beda-beda (rumah kosong dll) -> pakai nominal data warga.
+            // Jenis kas lain (Portal, HUT RI, Subsidi): satu nominal untuk semua -> pakai nominal modal.
+            const isBulanan = String(jenisKasPilihan || '').toLowerCase().includes("bulanan");
 
             if(!nominalCustom) return alert("Nominal tidak valid!");
             if(!dataWarga || dataWarga.length === 0) return alert("Data warga kosong.");
@@ -3398,6 +3402,9 @@
                 if (w.status === "Rumah Kosong" || w.status === "Pindah" || (!String(jenisKasPilihan || '').toLowerCase().includes("portal") && w.status === "Pengurus (Gratis)")) { countSkipped++; return; }
                 if ((w.status==="Tetap"||w.status==="Kontrak") && (!w.nominal || Number(w.nominal)===0)) { countSkipped++; return; }
 
+                // Nominal tagihan: Kas Bulanan ikut nominal masing-masing warga, sisanya ikut nominal modal.
+                const nominalPerWarga = (isBulanan && Number(w.nominal) > 0) ? Number(w.nominal) : nominalCustom;
+
                 let cleanPeriode = String(periodePilihan).replace(/\s+/g, '');
                 let cleanKas = String(jenisKasPilihan).replace(/\s+/g, '');
                 let uniqueTagihanId = `T_${w.id}_${cleanPeriode}_${cleanKas}`;
@@ -3419,7 +3426,8 @@
                 if(existingIndex >= 0) {
                     // Pertahankan status LUNAS bila sudah ada pembayaran
                     if(sudahBayar) dataTagihan[existingIndex].status = "LUNAS";
-                    dataTagihan[existingIndex].nominal = nominalCustom;
+                    // Tagihan yang sudah LUNAS jangan diubah nominalnya (pembayarannya sudah tercatat).
+                    if(dataTagihan[existingIndex].status !== "LUNAS") dataTagihan[existingIndex].nominal = nominalPerWarga;
                     dataTagihan[existingIndex].jenisKas = jenisKasPilihan;
                     dataTagihan[existingIndex].periode = periodePilihan;
                     dataTagihan[existingIndex].wargaId = String(w.id);
@@ -3432,7 +3440,7 @@
                 } else {
                     tagihanObj = {
                         id: uniqueTagihanId, wargaId: String(w.id), nama: w.nama, blok: w.blok,
-                        periode: periodePilihan, jenisKas: jenisKasPilihan, nominal: nominalCustom,
+                        periode: periodePilihan, jenisKas: jenisKasPilihan, nominal: nominalPerWarga,
                         status: sudahBayar ? "LUNAS" : "BELUM"
                     };
                     dataTagihan.push(tagihanObj);
@@ -3460,7 +3468,7 @@
                 }
             }
 
-            tulisLog("GENERATE_TAGIHAN", `${periodePilihan} - ${jenisKasPilihan} Rp ${nominalCustom} | Generate ${countGenerated} warga, skip ${countSkipped}`);
+            tulisLog("GENERATE_TAGIHAN", `${periodePilihan} - ${jenisKasPilihan} ${isBulanan ? "nominal per warga (fallback Rp " + nominalCustom + ")" : "Rp " + nominalCustom} | Generate ${countGenerated} warga, skip ${countSkipped}`);
 
             if(btnSubmit) {
                 btnSubmit.disabled = false;
